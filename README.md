@@ -1,4 +1,4 @@
-# AIGuard：AI Coding Agent 執行期防火牆（Windows 強化版）
+# AIGuard：AI Coding Agent 執行期防火牆
 
 > **零 LLM 依賴、純本機確定性防線**｜支援 **Antigravity**、**Claude Code**、**OpenAI Codex CLI**
 
