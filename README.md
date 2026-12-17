@@ -30,15 +30,28 @@
 
 ```mermaid
 flowchart TD
-    S["SessionStart 開新對話自動掃描<br/>全域 Skills / Rules + 專案設定 / YAML"] -->|發現疑似注入| W["注入中文警示並警告 AI 勿聽從"]
-    A["AI Agent 呼叫工具<br/>Antigravity / Claude Code / Codex"] --> P["PreToolUse 去程檢查<br/>python -I 獨立啟動 · OS API 取家目錄"]
-    P --> G{"guard.py 綜合判定<br/>路徑 / 指令 / 網域 / YAML 預掃描"}
-    G -->|"DENY (block 模式) 或 例外"| B["強制阻擋 (Fail-closed)"]
-    G -->|"ASK 或 DENY (ask 模式)"| U["跳出白話中文確認視窗<br/>顯示即將動作＋風險原因，由使用者決定"]
-    G -->|"ALLOW"| T["工具執行"]
-    U -->|"使用者同意"| T
-    T --> R["PostToolUse 回程掃描<br/>隔離疑似提示注入內容"]
-    P -.-> L["防竄改雜湊鏈稽核日誌<br/>~/.aiguard/audit.jsonl (含去敏參數)"]
+    S["1. SessionStart 開新對話自動掃描 - 全域 Skills / Rules 與專案 YAML"]
+    W["跳出中文警示並警告 AI 勿聽從"]
+    A["2. AI Agent 呼叫工具 - Antigravity / Claude Code / Codex"]
+    P["3. PreToolUse 去程攔截 - python -I 獨立啟動"]
+    G{"guard.py 綜合檢查 - 路徑 / 指令 / 網域 / YAML"}
+    B["強制阻擋 - Fail-closed"]
+    U["跳出白話中文確認視窗 - 顯示即將動作與風險原因"]
+    T["4. 實際執行工具"]
+    R["5. PostToolUse 回程掃描 - 隔離疑似提示注入"]
+    L["防竄改雜湊鏈稽核日誌 - audit.jsonl 含去敏參數"]
+
+    S -->|發現疑似注入| W
+    S -->|正常或提醒後| A
+    A --> P
+    P --> G
+    G -->|DENY 嚴格模式 或 例外| B
+    G -->|ASK 或 DENY 詢問模式| U
+    G -->|ALLOW| T
+    U -->|使用者同意| T
+    U -->|使用者拒絕| B
+    T --> R
+    P -.-> L
     R -.-> L
 ```
 
