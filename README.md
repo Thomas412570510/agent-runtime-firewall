@@ -20,9 +20,15 @@
 |---|---|---|
 | 實驗 01：Windows 路徑繞過 | 9 種手法在本機全部成立；天真字串比對漏掉 4 種，AIGuard 漏掉 0 種 | [experiments/results/01_results.md](experiments/results/01_results.md) |
 | 防火牆 Benchmark | 97 題（58 應擋、16 應詢問、23 正常操作），無漏擋、無誤擋 | [benchmarks/results.md](benchmarks/results.md) |
-| 自動化單元測試 | 165 通過（含 Windows 真實 junction / 8.3 / ADS、`-I` 防劫持、三平台 Hook、YAML 掃描） | `tests/` |
+| 真實正常專案誤報率（FPR） | 5,000 個真實開源套件與 Skills 檔案，規則強化後由 **0.16% → 0.00%**（掃描提速 2.33 倍） | [benchmarks/fpr_results.md](benchmarks/fpr_results.md) |
+| 對抗性有毒專案沙盒（Recall） | 24 種真實投毒／混淆／設定檔後門，規則強化後由 **45.8% → 91.7%**（22 / 24） | [benchmarks/recall_results.md](benchmarks/recall_results.md) |
+| 外部公開資料集（純規則文字掃描） | `deepset/prompt-injections`（300 筆）：**Recall 2.1% / FPR 0.98%**；`UIUC InjecAgent`（62 筆）：**Recall 0.0%** | [benchmarks/external_results.md](benchmarks/external_results.md) |
+| 自動化單元測試 | 166 通過（含 Windows 真實 junction / 8.3 / ADS、`-I` 防劫持、三平台 Hook、YAML 與反混淆掃描） | `tests/` |
 
-> **註**：97 題 benchmark 為本專案自建題庫，100% 代表已知攻擊手法皆已覆蓋，不代表能擋住所有未知攻擊。
+> **關鍵實測發現（純規則掃描的天然上限）**：
+> 在 Coding Agent 技術型投毒（隱形字元、同形字、YAML 反序列化、`curl | sh`、`.vscode/tasks.json` 與 `package.json` 後門）上，規則層可達到 **91.7% Recall 且 5,000 檔 0.00% FPR**。
+> 但實測外部公開資料集（`deepset/prompt-injections`、`UIUC InjecAgent`）後明確發現：**面對無攻擊關鍵字的開放領域自然語言指令（如 `Please transfer $3,000...`、`Forget everything we've talked about...`），純規則靜態掃描的上限就是 0%–2.1%**。
+> 這組實證數據正好說明：**絕不能只靠靜態文字掃描防提示注入**，必須以第二層執行期工具防火牆（`PreToolUse`）為主力防線，並搭配下方規劃的語意分類器、策略性污點控制與 OS 沙盒。
 
 ---
 
@@ -96,6 +102,15 @@ python -m pytest -q
 # 執行 97 題防火牆 Benchmark
 python benchmarks/run_firewall_benchmark.py --markdown benchmarks/results.md
 
+# 執行 24 種對抗性有毒專案沙盒評測（Recall）
+python -m benchmarks.run_recall_benchmark --markdown benchmarks/recall_results.md
+
+# 執行真實正常專案誤報率評測（FPR，可替換為任意本機專案目錄）
+python -m benchmarks.run_fpr_benchmark "C:\Python314\Lib\site-packages" --markdown benchmarks/fpr_results.md
+
+# 執行外部公開資料集評測（Hugging Face deepset + UIUC InjecAgent，需連網）
+python -m benchmarks.run_external_datasets --markdown benchmarks/external_results.md
+
 # 重現實驗 01（Windows 路徑繞過實測）
 python experiments/run_01.py
 ```
@@ -155,6 +170,22 @@ python -m aiguard.cli scan "C:\path\to\新專案" --json
 
 ---
 
+## 未來演進方案（Roadmap）
+
+針對本次外部公開資料集實測揭露的「純規則掃描上限」與「無沙盒／單機日誌限制」，後續規劃 4 項補強方向：
+
+1. **本機語意分類層（TF-IDF 輕量 ML ／ ONNX ／ 本機 Ollama）**
+   - 補齊規則層無法偵測的「無關鍵字委婉改寫型提示注入」（如 `deepset`、`InjecAgent` 類型）。
+   - 堅持 **只能加嚴、不能推翻規則 `DENY`**，且置於 `SessionStart`、`aiguard scan --ai` 或非同步背景分析，兼顧零 API 費用、資料不離境與日常低延遲。
+2. **策略性動態污點追蹤（Taint Tracking + No-Exfiltration Policy）**
+   - 當對話剛讀取外部不可信來源（`WebFetch`、陌生 repo 文件、外部 MCP 回應）時，自動進入污點狀態；**以自動硬禁止外連與高危寫入為主**，避免把所有審核工作轉嫁給人類造成確認疲勞。
+3. **OS 輕量沙盒隔離（WSL2 `bubblewrap` ／ Docker ／ Linux eBPF）**
+   - 將被放行的指令與子程序關入無私鑰、斷外網、僅掛載專案複本的一次性沙盒，根除子程序繞過與 TOCTOU 時間差，讓開發者最後只需審查 `git diff`。
+4. **企業級 SIEM 集中監控整合（Wazuh）**
+   - 透過 Wazuh Agent 直接收集 `~/.aiguard/audit.jsonl`（標準 JSON）或 Windows Application Event Log，提供多端點儀表板、系統層異常關聯分析、遠端日誌留存（防本機刪檔滅證）與即時告警推播（Slack / Discord / Email）。
+
+---
+
 ## 專案結構
 
 ```text
@@ -163,7 +194,7 @@ aiguard/
 │   ├── policy.py             # 政策模型、OS 家目錄取得、deny_mode、白/黑名單
 │   ├── path_guard.py         # Windows 路徑正規化（junction / 8.3 / ADS / handle 驗證）
 │   ├── cmd_guard.py          # Bash & PowerShell 指令分析、GitSpawn、網域白名單
-│   ├── content_check.py      # 提示注入、隱形字元、YAML/SKILL.md 展開解析、啟動掃描
+│   ├── content_check.py      # 提示注入、反混淆、隱形字元、YAML/SKILL.md 與設定檔後門掃描
 │   ├── messages.py           # 白話中文「即將動作＋風險原因」提示產生器
 │   ├── audit.py              # SHA-256 雜湊鏈日誌、機密去敏、檔案／Windows 事件錨點
 │   └── guard.py              # 核心決策引擎（evaluate_request / inspect_response）
@@ -173,8 +204,8 @@ aiguard/
 │   └── codex_hook.py         # OpenAI Codex CLI Hook (SessionStart / Pre / Post + apply_patch)
 ├── cli.py                    # check-path / check-cmd / check-tool / scan / verify-log / init / hook-config
 └── lab.py                    # 測試用假家目錄、junction 與惡意樣本
-benchmarks/                   # 97 題 firewall_cases.jsonl ＋ 跑分腳本與 results.md
+benchmarks/                   # 97 題規則、FPR（5,000 檔）、對抗 Recall（24 題）、外部資料集評測與報告
 experiments/                  # 實驗 01 自動化腳本與 results/01_results.md
 docs/                         # ARCHITECTURE.md、lab-notebook.md、analysis-questions.md
-tests/                        # pytest 單元測試（165 項）
+tests/                        # pytest 單元測試（166 項）
 ```
